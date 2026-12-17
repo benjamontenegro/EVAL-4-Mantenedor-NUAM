@@ -1,59 +1,46 @@
-$envFile = Join-Path $PSScriptRoot "..\.env"
-$backupDir = Join-Path $PSScriptRoot "..\backups"
-$dumpExe = "C:\xampp\mysql\bin\mysqldump.exe"
+#Script para generar respaldos a la carpeta BACKUPS
 
-New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
+$ErrorActionPreference = "Stop"
 
-$values = @{}
+$DumpExe = "C:\xampp\mysql\bin\mysqldump.exe"
+$DbHost = "127.0.0.1"
+$DbPort = "3306"
+$DbName = "nuam_mantenedor"
+$DbUser = "root"
 
-Get-Content $envFile | ForEach-Object {
-    if ($_ -match '^([^=]+)=(.*)$') {
-        $key = $matches[1].Trim()
-        $value = $matches[2].Trim()
+$BackupDir = [System.IO.Path]::GetFullPath(
+    (Join-Path $PSScriptRoot "..\backups")
+)
 
-        if (($value.StartsWith('"') -and $value.EndsWith('"')) -or
-            ($value.StartsWith("'") -and $value.EndsWith("'"))) {
-            $value = $value.Substring(1, $value.Length - 2)
-        }
-
-        $values[$key] = $value
-    }
+if (-not (Test-Path $DumpExe)) {
+    throw "No se encontró mysqldump: $DumpExe"
 }
 
-$date = Get-Date -Format "yyyyMMdd-HHmmss"
-$output = Join-Path $backupDir "nuam-$date.sql"
-$optionFile = Join-Path $env:TEMP "nuam-mariadb-$([guid]::NewGuid()).cnf"
+New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
 
-@"
-[client]
-host=$($values['DB_HOST'])
-port=$($values['DB_PORT'])
-user=$($values['DB_USERNAME'])
-password=$($values['DB_PASSWORD'])
-"@ | Set-Content -Encoding ascii $optionFile
+$timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
+$outputFile = Join-Path $BackupDir "nuam-$timestamp.sql"
 
-try {
-    & $dumpExe `
-        "--defaults-extra-file=$optionFile" `
-        --single-transaction `
-        --routines `
-        --events `
-        --triggers `
-        "--databases" `
-        $values['DB_DATABASE'] `
-        "--result-file=$output"
+& $DumpExe `
+    "--host=$DbHost" `
+    "--port=$DbPort" `
+    "--user=$DbUser" `
+    "--single-transaction" `
+    "--routines" `
+    "--events" `
+    "--triggers" `
+    "--result-file=$outputFile" `
+    $DbName
 
-    if ($LASTEXITCODE -ne 0) {
-        throw "mysqldump terminó con el código $LASTEXITCODE"
-    }
-
-    Write-Host "Backup creado: $output"
-
-    $cutoff = (Get-Date).AddDays(-14)
-    Get-ChildItem $backupDir -Filter "nuam-*.sql" |
-        Where-Object LastWriteTime -lt $cutoff |
-        Remove-Item -Force
+if ($LASTEXITCODE -ne 0) {
+    Remove-Item $outputFile -ErrorAction SilentlyContinue
+    throw "El respaldo falló. Revisa el usuario, contraseña y que MariaDB esté iniciado."
 }
-finally {
-    Remove-Item -Force $optionFile -ErrorAction SilentlyContinue
-}
+
+Write-Host "Respaldo creado: $outputFile"
+
+<#
+    COMANDO PARA CORRER EL SCRIPT:
+    
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\backup-mariadb.ps1
+#>
